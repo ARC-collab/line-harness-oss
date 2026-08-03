@@ -22,6 +22,13 @@ describe('renderNotificationText', () => {
     expect(text).toContain('予約が確定しました');
     expect(text).toContain('変更・キャンセルはお店に直接ご連絡ください');
   });
+  test('承認通知にGoogle Meet URLを含める', () => {
+    const text = renderNotificationText('approved', {
+      ...ctx,
+      googleMeetUrl: 'https://meet.google.com/abc-defg-hij',
+    });
+    expect(text).toContain('Google Meet: https://meet.google.com/abc-defg-hij');
+  });
   test('拒否', () => {
     expect(renderNotificationText('rejected', ctx)).toContain('お取りできませんでした');
   });

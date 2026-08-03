@@ -13,13 +13,15 @@ export interface NotificationContext {
   staffName: string;
   startsAtJst: string; // 例: "2026-05-10 14:00"
   hoursBefore: number;
+  googleMeetUrl?: string | null;
 }
 
 export function renderNotificationText(
   kind: NotificationKind,
   ctx: NotificationContext,
 ): string {
-  const detail = `\nメニュー: ${ctx.menuName}\n担当: ${ctx.staffName}\n日時: ${ctx.startsAtJst}`;
+  const meet = ctx.googleMeetUrl ? `\nGoogle Meet: ${ctx.googleMeetUrl}` : '';
+  const detail = `\nメニュー: ${ctx.menuName}\n担当: ${ctx.staffName}\n日時: ${ctx.startsAtJst}${meet}`;
   switch (kind) {
     case 'requested':
       return `予約リクエストを受け付けました。${detail}\n\nお店からの返信をお待ちください。`;

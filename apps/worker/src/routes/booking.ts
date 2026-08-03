@@ -22,6 +22,7 @@ import {
 import { sendBookingNotification } from '../services/booking-notifier.js';
 import { insertConfirmationReminders } from '../services/booking-confirm.js';
 import { attachTagAndFireSideEffects } from '../services/friend-tag-attach.js';
+import { processBookingConfirmationIntegrations } from '../services/booking-integrations.js';
 import {
   DEFAULT_ACCOUNT_SETTINGS,
   IDEMPOTENCY_TTL_MINUTES,
@@ -177,7 +178,7 @@ async function notifyForBooking(
 ): Promise<void> {
   const row = await db
     .prepare(
-      `SELECT b.starts_at,
+      `SELECT b.starts_at, b.google_meet_url,
               m.name AS menu_name,
               s.display_name AS staff_name,
               la.channel_access_token,
@@ -196,6 +197,7 @@ async function notifyForBooking(
       staff_name: string;
       channel_access_token: string;
       line_user_id: string;
+      google_meet_url: string | null;
     }>();
   if (!row) return;
   await sendBookingNotification({
@@ -207,6 +209,7 @@ async function notifyForBooking(
       staffName: row.staff_name,
       startsAtJst: startsAtJst(row.starts_at),
       hoursBefore: 0,
+      googleMeetUrl: row.google_meet_url,
     },
   });
 }
@@ -536,7 +539,8 @@ booking.get('/api/booking/admin/menus', async (c) => {
     .prepare(
       `SELECT id, name, category_label, description,
               duration_minutes, buffer_after_minutes,
-              base_price, sort_order, is_active, auto_tag_id
+              base_price, sort_order, is_active, auto_tag_id,
+              calendar_connection_id, notion_sync_enabled, google_meet_enabled
          FROM menus
         WHERE line_account_id = ? AND deleted_at IS NULL
         ORDER BY sort_order ASC, id ASC`,
@@ -558,8 +562,12 @@ booking.post('/api/booking/admin/menus', async (c) => {
     base_price: number;
     sort_order?: number;
     auto_tag_id?: string | null;
+    calendar_connection_id?: string | null;
+    notion_sync_enabled?: boolean | number;
+    google_meet_enabled?: boolean | number;
   }>();
   const autoTagId = (b.auto_tag_id ?? '').trim() === '' ? null : (b.auto_tag_id as string);
+  const calendarConnectionId = (b.calendar_connection_id ?? '').trim() || null;
   if (autoTagId) {
     const tagExists = await c.env.DB
       .prepare(`SELECT 1 FROM tags WHERE id = ?`)
@@ -567,13 +575,24 @@ booking.post('/api/booking/admin/menus', async (c) => {
       .first<{ 1: number }>();
     if (!tagExists) return c.json({ error: 'tag_not_found' }, 400);
   }
+  if (calendarConnectionId) {
+    const connectionExists = await c.env.DB
+      .prepare(`SELECT 1 FROM google_calendar_connections WHERE id = ? AND is_active = 1`)
+      .bind(calendarConnectionId)
+      .first<{ 1: number }>();
+    if (!connectionExists) return c.json({ error: 'calendar_connection_not_found' }, 400);
+  }
+  if (Boolean(b.google_meet_enabled) && !calendarConnectionId) {
+    return c.json({ error: 'calendar_connection_required' }, 400);
+  }
   const id = crypto.randomUUID();
   await c.env.DB
     .prepare(
       `INSERT INTO menus
         (id, line_account_id, name, category_label, description,
-         duration_minutes, buffer_after_minutes, base_price, sort_order, auto_tag_id)
-       VALUES (?,?,?,?,?,?,?,?,?,?)`,
+         duration_minutes, buffer_after_minutes, base_price, sort_order, auto_tag_id,
+         calendar_connection_id, notion_sync_enabled, google_meet_enabled)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .bind(
       id,
@@ -586,6 +605,9 @@ booking.post('/api/booking/admin/menus', async (c) => {
       b.base_price,
       b.sort_order ?? 0,
       autoTagId,
+      calendarConnectionId,
+      Boolean(b.notion_sync_enabled) ? 1 : 0,
+      Boolean(b.google_meet_enabled) ? 1 : 0,
     )
     .run();
   return c.json({ id }, 201);
@@ -603,8 +625,11 @@ booking.put('/api/booking/admin/menus/:id', async (c) => {
     buffer_after_minutes?: number;
     base_price: number;
     sort_order?: number;
-    is_active?: boolean;
+    is_active?: boolean | number;
     auto_tag_id?: string | null;
+    calendar_connection_id?: string | null;
+    notion_sync_enabled?: boolean | number;
+    google_meet_enabled?: boolean | number;
   }>();
   // PUT は古いクライアントが auto_tag_id フィールドを送らない場合がある。`undefined` を
   // null として書き込むと既存設定を消してしまうため、key 存在チェックで「明示的に送られた
@@ -613,6 +638,10 @@ booking.put('/api/booking/admin/menus/:id', async (c) => {
   const autoTagId = hasAutoTagId
     ? ((b.auto_tag_id ?? '').trim() === '' ? null : (b.auto_tag_id as string))
     : null;
+  const hasCalendarConnectionId = Object.prototype.hasOwnProperty.call(b, 'calendar_connection_id');
+  const calendarConnectionId = hasCalendarConnectionId
+    ? ((b.calendar_connection_id ?? '').trim() || null)
+    : null;
   if (hasAutoTagId && autoTagId) {
     const tagExists = await c.env.DB
       .prepare(`SELECT 1 FROM tags WHERE id = ?`)
@@ -620,54 +649,54 @@ booking.put('/api/booking/admin/menus/:id', async (c) => {
       .first<{ 1: number }>();
     if (!tagExists) return c.json({ error: 'tag_not_found' }, 400);
   }
-  if (hasAutoTagId) {
-    await c.env.DB
-      .prepare(
-        `UPDATE menus
-            SET name = ?, category_label = ?, description = ?,
-                duration_minutes = ?, buffer_after_minutes = ?,
-                base_price = ?, sort_order = ?, is_active = ?, auto_tag_id = ?,
-                updated_at = strftime('%Y-%m-%dT%H:%M:%f', 'now', '+9 hours')
-          WHERE id = ? AND line_account_id = ?`,
-      )
-      .bind(
-        b.name,
-        b.category_label ?? null,
-        b.description ?? null,
-        b.duration_minutes,
-        b.buffer_after_minutes ?? 0,
-        b.base_price,
-        b.sort_order ?? 0,
-        b.is_active === false ? 0 : 1,
-        autoTagId,
-        id,
-        accountId,
-      )
-      .run();
-  } else {
-    await c.env.DB
-      .prepare(
-        `UPDATE menus
-            SET name = ?, category_label = ?, description = ?,
-                duration_minutes = ?, buffer_after_minutes = ?,
-                base_price = ?, sort_order = ?, is_active = ?,
-                updated_at = strftime('%Y-%m-%dT%H:%M:%f', 'now', '+9 hours')
-          WHERE id = ? AND line_account_id = ?`,
-      )
-      .bind(
-        b.name,
-        b.category_label ?? null,
-        b.description ?? null,
-        b.duration_minutes,
-        b.buffer_after_minutes ?? 0,
-        b.base_price,
-        b.sort_order ?? 0,
-        b.is_active === false ? 0 : 1,
-        id,
-        accountId,
-      )
-      .run();
+  if (calendarConnectionId) {
+    const connectionExists = await c.env.DB
+      .prepare(`SELECT 1 FROM google_calendar_connections WHERE id = ? AND is_active = 1`)
+      .bind(calendarConnectionId)
+      .first<{ 1: number }>();
+    if (!connectionExists) return c.json({ error: 'calendar_connection_not_found' }, 400);
   }
+  const meetEnabled = Object.prototype.hasOwnProperty.call(b, 'google_meet_enabled')
+    ? (Boolean(b.google_meet_enabled) ? 1 : 0)
+    : null;
+  if (meetEnabled === 1 && hasCalendarConnectionId && !calendarConnectionId) {
+    return c.json({ error: 'calendar_connection_required' }, 400);
+  }
+  const notionEnabled = Object.prototype.hasOwnProperty.call(b, 'notion_sync_enabled')
+    ? (Boolean(b.notion_sync_enabled) ? 1 : 0)
+    : null;
+  await c.env.DB
+    .prepare(
+      `UPDATE menus
+          SET name = ?, category_label = ?, description = ?,
+              duration_minutes = ?, buffer_after_minutes = ?,
+              base_price = ?, sort_order = ?, is_active = ?,
+              auto_tag_id = CASE WHEN ? = 1 THEN ? ELSE auto_tag_id END,
+              calendar_connection_id = CASE WHEN ? = 1 THEN ? ELSE calendar_connection_id END,
+              notion_sync_enabled = COALESCE(?, notion_sync_enabled),
+              google_meet_enabled = COALESCE(?, google_meet_enabled),
+              updated_at = strftime('%Y-%m-%dT%H:%M:%f', 'now', '+9 hours')
+        WHERE id = ? AND line_account_id = ?`,
+    )
+    .bind(
+      b.name,
+      b.category_label ?? null,
+      b.description ?? null,
+      b.duration_minutes,
+      b.buffer_after_minutes ?? 0,
+      b.base_price,
+      b.sort_order ?? 0,
+      b.is_active === false || b.is_active === 0 ? 0 : 1,
+      hasAutoTagId ? 1 : 0,
+      autoTagId,
+      hasCalendarConnectionId ? 1 : 0,
+      calendarConnectionId,
+      notionEnabled,
+      meetEnabled,
+      id,
+      accountId,
+    )
+    .run();
   return c.json({ ok: true });
 });
 
@@ -878,9 +907,9 @@ booking.post('/api/booking/admin/bookings', async (c) => {
     now: new Date(),
   });
   c.executionCtx.waitUntil(
-    notifyForBooking(c.env.DB, bookingId, 'approved').catch((err) =>
-      console.error('booking notify (proxy-create) failed:', err),
-    ),
+    processBookingConfirmationIntegrations(c.env, bookingId)
+      .then(() => notifyForBooking(c.env.DB, bookingId, 'approved'))
+      .catch((err) => console.error('booking integration/notify (proxy-create) failed:', err)),
   );
   return c.json({ booking_id: bookingId, status: 'confirmed' }, 201);
 });
@@ -1240,9 +1269,9 @@ booking.patch('/api/booking/admin/requests/:id', async (c) => {
       now: new Date(),
     });
     c.executionCtx.waitUntil(
-      notifyForBooking(c.env.DB, id, 'approved').catch((err) =>
-        console.error('booking notify (approved) failed:', err),
-      ),
+      processBookingConfirmationIntegrations(c.env, id)
+        .then(() => notifyForBooking(c.env.DB, id, 'approved'))
+        .catch((err) => console.error('booking integration/notify (approved) failed:', err)),
     );
   } else if (next === 'rejected') {
     c.executionCtx.waitUntil(

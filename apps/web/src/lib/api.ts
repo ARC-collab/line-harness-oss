@@ -32,6 +32,7 @@ import type {
   EntryRouteFunnel,
   TrafficPool,
   PoolAccount,
+  GoogleCalendarConnection,
 } from '@line-crm/shared'
 
 /** Affiliate offer (案件) as returned by the worker. */
@@ -1466,6 +1467,9 @@ export interface BookingMenu {
   sort_order: number;
   is_active: number;
   auto_tag_id: string | null;
+  calendar_connection_id: string | null;
+  notion_sync_enabled: number;
+  google_meet_enabled: number;
 }
 
 export interface BookingStaff {
@@ -1514,6 +1518,12 @@ function withAccount(path: string, accountId: string): string {
 }
 
 export const bookingApi = {
+  startGoogleCalendarOAuth: () =>
+    fetchApi<ApiResponse<{ authorizationUrl: string }>>(
+      '/api/integrations/google-calendar/oauth/start',
+    ),
+  listCalendarConnections: () =>
+    fetchApi<ApiResponse<GoogleCalendarConnection[]>>('/api/integrations/google-calendar'),
   // Menus
   listMenus: (accountId: string) =>
     fetchApi<{ menus: BookingMenu[] }>(withAccount('/api/booking/admin/menus', accountId)),

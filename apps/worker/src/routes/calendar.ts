@@ -17,6 +17,96 @@ import type { Env } from '../index.js';
 
 const calendar = new Hono<Env>();
 
+function googleRedirectUri(requestUrl: string): string {
+  return `${new URL(requestUrl).origin}/api/integrations/google-calendar/oauth/callback`;
+}
+
+calendar.get('/api/integrations/google-calendar/oauth/start', async (c) => {
+  if (!c.env.GOOGLE_OAUTH_CLIENT_ID || !c.env.GOOGLE_OAUTH_CLIENT_SECRET) {
+    return c.json({ success: false, error: 'Google OAuth is not configured' }, 503);
+  }
+  const state = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  await c.env.DB
+    .prepare(`INSERT INTO google_calendar_oauth_states (state, expires_at) VALUES (?, ?)`)
+    .bind(state, expiresAt)
+    .run();
+
+  const params = new URLSearchParams({
+    client_id: c.env.GOOGLE_OAUTH_CLIENT_ID,
+    redirect_uri: googleRedirectUri(c.req.url),
+    response_type: 'code',
+    access_type: 'offline',
+    prompt: 'consent',
+    include_granted_scopes: 'true',
+    state,
+    scope: [
+      'https://www.googleapis.com/auth/calendar.events',
+      'https://www.googleapis.com/auth/calendar.freebusy',
+    ].join(' '),
+  });
+  return c.json({
+    success: true,
+    data: { authorizationUrl: `https://accounts.google.com/o/oauth2/v2/auth?${params}` },
+  });
+});
+
+calendar.get('/api/integrations/google-calendar/oauth/callback', async (c) => {
+  const code = c.req.query('code');
+  const state = c.req.query('state');
+  if (!code || !state) return c.json({ success: false, error: 'Missing OAuth response' }, 400);
+  if (!c.env.GOOGLE_OAUTH_CLIENT_ID || !c.env.GOOGLE_OAUTH_CLIENT_SECRET) {
+    return c.json({ success: false, error: 'Google OAuth is not configured' }, 503);
+  }
+
+  const saved = await c.env.DB
+    .prepare(
+      `SELECT state FROM google_calendar_oauth_states
+        WHERE state = ? AND used_at IS NULL AND expires_at > ?`,
+    )
+    .bind(state, new Date().toISOString())
+    .first<{ state: string }>();
+  if (!saved) return c.json({ success: false, error: 'Invalid or expired OAuth state' }, 400);
+  await c.env.DB
+    .prepare(`UPDATE google_calendar_oauth_states SET used_at = ? WHERE state = ? AND used_at IS NULL`)
+    .bind(new Date().toISOString(), state)
+    .run();
+
+  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: c.env.GOOGLE_OAUTH_CLIENT_ID,
+      client_secret: c.env.GOOGLE_OAUTH_CLIENT_SECRET,
+      code,
+      grant_type: 'authorization_code',
+      redirect_uri: googleRedirectUri(c.req.url),
+    }),
+  });
+  const tokens = (await tokenResponse.json().catch(() => ({}))) as {
+    access_token?: string;
+    refresh_token?: string;
+    error_description?: string;
+  };
+  if (!tokenResponse.ok || !tokens.access_token) {
+    return c.json(
+      { success: false, error: tokens.error_description ?? 'Google token exchange failed' },
+      502,
+    );
+  }
+
+  await createCalendarConnection(c.env.DB, {
+    calendarId: 'primary',
+    authType: 'oauth',
+    accessToken: tokens.access_token,
+    refreshToken: tokens.refresh_token,
+  });
+
+  const adminBase = c.env.ADMIN_PUBLIC_URL || c.env.ADMIN_ORIGIN?.split(',')[0]?.trim();
+  if (adminBase) return c.redirect(`${adminBase.replace(/\/$/, '')}/booking/menus?google_calendar=connected`);
+  return c.json({ success: true, data: { connected: true } });
+});
+
 // ========== 接続管理 ==========
 
 calendar.get('/api/integrations/google-calendar', async (c) => {

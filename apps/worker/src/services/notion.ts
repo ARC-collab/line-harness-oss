@@ -1,0 +1,119 @@
+const NOTION_API_BASE = 'https://api.notion.com/v1';
+const NOTION_VERSION = '2026-03-11';
+
+type NotionFetch = typeof fetch;
+
+interface NotionPropertySchema {
+  type: string;
+}
+
+interface NotionDataSource {
+  properties?: Record<string, NotionPropertySchema>;
+}
+
+export interface NotionBookingInput {
+  bookingId: string;
+  customerName: string;
+  lineUserId: string;
+  menuName: string;
+  staffName: string;
+  startsAt: string;
+  endsAt: string;
+  customerNote?: string | null;
+  googleMeetUrl?: string | null;
+}
+
+const REQUIRED_PROPERTIES: Record<string, Record<string, unknown>> = {
+  予約日時: { date: {} },
+  メニュー: { rich_text: {} },
+  担当者: { rich_text: {} },
+  LINEユーザーID: { rich_text: {} },
+  相談内容: { rich_text: {} },
+  ステータス: {
+    select: {
+      options: [
+        { name: '予約確定', color: 'green' },
+        { name: 'キャンセル', color: 'red' },
+      ],
+    },
+  },
+  'Google Meet': { url: {} },
+  予約ID: { rich_text: {} },
+};
+
+function richText(content: string): { rich_text: Array<{ text: { content: string } }> } {
+  return { rich_text: [{ text: { content: content.slice(0, 2000) } }] };
+}
+
+export class NotionClient {
+  constructor(
+    private readonly token: string,
+    private readonly dataSourceId: string,
+    private readonly request: NotionFetch = fetch,
+  ) {}
+
+  private async call<T>(path: string, init?: RequestInit): Promise<T> {
+    const response = await this.request(`${NOTION_API_BASE}${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        'Notion-Version': NOTION_VERSION,
+        'Content-Type': 'application/json',
+        ...init?.headers,
+      },
+    });
+    const data = (await response.json().catch(() => ({}))) as T & { message?: string };
+    if (!response.ok) {
+      throw new Error(`Notion API error ${response.status}: ${data.message ?? 'unknown error'}`);
+    }
+    return data;
+  }
+
+  private async ensureSchema(): Promise<string> {
+    const source = await this.call<NotionDataSource>(
+      `/data_sources/${encodeURIComponent(this.dataSourceId)}`,
+    );
+    const properties = source.properties ?? {};
+    const titleProperty = Object.entries(properties).find(([, property]) => property.type === 'title');
+    if (!titleProperty) throw new Error('Notion data source requires a title property');
+
+    const missing = Object.fromEntries(
+      Object.entries(REQUIRED_PROPERTIES).filter(([name]) => !properties[name]),
+    );
+    if (Object.keys(missing).length > 0) {
+      await this.call(`/data_sources/${encodeURIComponent(this.dataSourceId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ properties: missing }),
+      });
+    }
+    return titleProperty[0];
+  }
+
+  async createBooking(input: NotionBookingInput): Promise<{ pageId: string; url: string | null }> {
+    const titlePropertyName = await this.ensureSchema();
+    const properties: Record<string, unknown> = {
+      [titlePropertyName]: {
+        title: [{ text: { content: input.customerName.slice(0, 2000) || 'LINE申込者' } }],
+      },
+      予約日時: { date: { start: input.startsAt, end: input.endsAt } },
+      メニュー: richText(input.menuName),
+      担当者: richText(input.staffName),
+      LINEユーザーID: richText(input.lineUserId),
+      相談内容: richText(input.customerNote ?? ''),
+      ステータス: { select: { name: '予約確定' } },
+      予約ID: richText(input.bookingId),
+    };
+    if (input.googleMeetUrl) properties['Google Meet'] = { url: input.googleMeetUrl };
+
+    const page = await this.call<{ id?: string; url?: string }>('/pages', {
+      method: 'POST',
+      body: JSON.stringify({
+        parent: { data_source_id: this.dataSourceId },
+        properties,
+      }),
+    });
+    if (!page.id) throw new Error('Notion create page response missing id');
+    return { pageId: page.id, url: page.url ?? null };
+  }
+}
+

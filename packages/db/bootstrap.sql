@@ -180,6 +180,8 @@ CREATE TABLE bookings (
   decided_by_staff_id     TEXT,
   external_event_id       TEXT,                 -- Phase 3 余地 (Google Calendar)
   external_calendar_id    TEXT,                 -- Phase 3 余地
+  google_meet_url          TEXT,
+  notion_page_id           TEXT,
   created_at              TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now', '+9 hours')),
   updated_at              TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now', '+9 hours')),
   FOREIGN KEY (line_account_id) REFERENCES line_accounts(id),
@@ -475,6 +477,12 @@ CREATE TABLE google_calendar_connections (
   updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now', '+9 hours'))
 );
 
+CREATE TABLE google_calendar_oauth_states (
+  state      TEXT PRIMARY KEY,
+  expires_at TEXT NOT NULL,
+  used_at    TEXT
+);
+
 CREATE TABLE incoming_webhooks (
   id          TEXT PRIMARY KEY,
   name        TEXT NOT NULL,
@@ -522,10 +530,14 @@ CREATE TABLE menus (
   is_active             INTEGER NOT NULL DEFAULT 1,
   deleted_at            TEXT,
   auto_tag_id           TEXT,                  -- 予約申込時に friend に自動付与するタグ
+  calendar_connection_id TEXT,                 -- Google Calendar connection used after confirmation
+  notion_sync_enabled   INTEGER NOT NULL DEFAULT 0,
+  google_meet_enabled   INTEGER NOT NULL DEFAULT 0,
   created_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now', '+9 hours')),
   updated_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now', '+9 hours')),
   FOREIGN KEY (line_account_id) REFERENCES line_accounts(id),
-  FOREIGN KEY (auto_tag_id) REFERENCES tags(id) ON DELETE SET NULL
+  FOREIGN KEY (auto_tag_id) REFERENCES tags(id) ON DELETE SET NULL,
+  FOREIGN KEY (calendar_connection_id) REFERENCES google_calendar_connections(id) ON DELETE SET NULL
 );
 
 CREATE TABLE message_templates (

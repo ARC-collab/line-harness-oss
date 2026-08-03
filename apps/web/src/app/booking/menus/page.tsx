@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import Header from '@/components/layout/header'
 import { api, bookingApi, type BookingMenu } from '@/lib/api'
-import type { Tag } from '@line-crm/shared'
+import type { GoogleCalendarConnection, Tag } from '@line-crm/shared'
 import { useAccount } from '@/contexts/account-context'
 
 const EMPTY: Partial<BookingMenu> = {
@@ -17,6 +17,9 @@ const EMPTY: Partial<BookingMenu> = {
   sort_order: 0,
   is_active: 1,
   auto_tag_id: null,
+  calendar_connection_id: null,
+  notion_sync_enabled: 0,
+  google_meet_enabled: 0,
 }
 
 export default function MenusPage() {
@@ -29,6 +32,7 @@ export default function MenusPage() {
   // 直近にコピーした行だけ「コピー済」が出る。
   const [copiedMenuId, setCopiedMenuId] = useState<string | null>(null)
   const [tags, setTags] = useState<Tag[]>([])
+  const [calendarConnections, setCalendarConnections] = useState<GoogleCalendarConnection[]>([])
 
   const liffId = selectedAccount?.liffId ?? null
   const workerBase = process.env.NEXT_PUBLIC_API_URL ?? ''
@@ -83,6 +87,21 @@ export default function MenusPage() {
     }
   }, [])
 
+  useEffect(() => {
+    let cancelled = false
+    bookingApi
+      .listCalendarConnections()
+      .then((r) => {
+        if (!cancelled && r.success) setCalendarConnections(r.data)
+      })
+      .catch(() => {
+        // Google Calendar未接続でも、通常のメニュー編集は継続できる。
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   async function save(m: Partial<BookingMenu>) {
     if (!selectedAccountId) return
     if (m.id) {
@@ -99,6 +118,16 @@ export default function MenusPage() {
     if (!confirm('このメニューを削除しますか？（既存予約は維持されます）')) return
     await bookingApi.deleteMenu(selectedAccountId, id)
     await load()
+  }
+
+  async function connectGoogleCalendar() {
+    try {
+      const response = await bookingApi.startGoogleCalendarOAuth()
+      if (!response.success) throw new Error(response.error || 'Googleカレンダー接続を開始できませんでした。')
+      window.location.href = response.data.authorizationUrl
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Googleカレンダー接続を開始できませんでした。')
+    }
   }
 
   return (
@@ -213,7 +242,30 @@ export default function MenusPage() {
         </div>
       )}
 
-      {editing && <Modal menu={editing} tags={tags} onSave={save} onClose={() => setEditing(null)} />}
+      {editing && (
+        <Modal
+          menu={editing}
+          tags={tags}
+          calendarConnections={calendarConnections}
+          onSave={save}
+          onClose={() => setEditing(null)}
+        />
+      )}
+
+      {calendarConnections.length === 0 && (
+        <div className="mb-4 flex items-center justify-between gap-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
+          <p className="text-sm text-amber-800">
+            Google Meetを自動発行するには、Googleカレンダーを接続してください。
+          </p>
+          <button
+            type="button"
+            onClick={connectGoogleCalendar}
+            className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+          >
+            Googleカレンダーを接続
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -221,11 +273,13 @@ export default function MenusPage() {
 function Modal({
   menu,
   tags,
+  calendarConnections,
   onSave,
   onClose,
 }: {
   menu: Partial<BookingMenu>
   tags: Tag[]
+  calendarConnections: GoogleCalendarConnection[]
   onSave: (m: Partial<BookingMenu>) => Promise<void>
   onClose: () => void
 }) {
@@ -324,6 +378,49 @@ function Modal({
               このメニューが予約されると、申込者の友だちに自動でこのタグが付きます。タグは既存のものから選択してください (友だち画面 / シナリオ等で使われているタグ)。
             </p>
           </Field>
+          <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-3">
+            <p className="text-sm font-semibold text-gray-800">個別相談の自動連携</p>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={Boolean(form.notion_sync_enabled)}
+                onChange={(e) => set('notion_sync_enabled', e.target.checked ? 1 : 0)}
+                className="rounded"
+              />
+              予約確定後にNotionへ記録する
+            </label>
+            <Field label="Googleカレンダー">
+              <select
+                value={form.calendar_connection_id ?? ''}
+                onChange={(e) =>
+                  set('calendar_connection_id', e.target.value === '' ? null : e.target.value)
+                }
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
+              >
+                <option value="">— 未接続 —</option>
+                {calendarConnections.map((connection) => (
+                  <option key={connection.id} value={connection.id}>
+                    {connection.calendarId}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={Boolean(form.google_meet_enabled)}
+                onChange={(e) => set('google_meet_enabled', e.target.checked ? 1 : 0)}
+                disabled={!form.calendar_connection_id}
+                className="rounded"
+              />
+              予約ごとにGoogle Meetを発行する
+            </label>
+            {calendarConnections.length === 0 && (
+              <p className="text-xs text-amber-700">
+                Googleカレンダー接続がまだありません。接続後に選択できるようになります。
+              </p>
+            )}
+          </div>
           <label className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"

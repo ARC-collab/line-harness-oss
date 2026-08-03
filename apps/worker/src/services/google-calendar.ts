@@ -18,6 +18,28 @@ export interface CreateEventInput {
   start: string;   // ISO datetime string
   end: string;     // ISO datetime string
   description?: string;
+  createGoogleMeet?: boolean;
+}
+
+interface GoogleCalendarEventResponse {
+  id?: string;
+  hangoutLink?: string;
+  conferenceData?: {
+    conferenceId?: string;
+    entryPoints?: Array<{ entryPointType?: string; uri?: string }>;
+  };
+}
+
+function resolveMeetUrl(event: GoogleCalendarEventResponse): string | null {
+  if (event.hangoutLink) return event.hangoutLink;
+  const video = event.conferenceData?.entryPoints?.find(
+    (entry) => entry.entryPointType === 'video' && entry.uri,
+  );
+  if (video?.uri) return video.uri;
+  if (event.conferenceData?.conferenceId) {
+    return `https://meet.google.com/${event.conferenceData.conferenceId}`;
+  }
+  return null;
 }
 
 export class GoogleCalendarClient {
@@ -61,14 +83,25 @@ export class GoogleCalendarClient {
    * Create an event on Google Calendar.
    * Returns the created event's ID.
    */
-  async createEvent(event: CreateEventInput): Promise<{ eventId: string }> {
-    const url = `${GCAL_BASE}/calendars/${encodeURIComponent(this.config.calendarId)}/events`;
+  async createEvent(event: CreateEventInput): Promise<{ eventId: string; meetUrl: string | null }> {
+    const params = event.createGoogleMeet ? '?conferenceDataVersion=1' : '';
+    const url = `${GCAL_BASE}/calendars/${encodeURIComponent(this.config.calendarId)}/events${params}`;
 
     const body = {
       summary: event.summary,
       description: event.description,
       start: { dateTime: event.start, timeZone: TIMEZONE },
       end: { dateTime: event.end, timeZone: TIMEZONE },
+      ...(event.createGoogleMeet
+        ? {
+            conferenceData: {
+              createRequest: {
+                requestId: crypto.randomUUID(),
+                conferenceSolutionKey: { type: 'hangoutsMeet' },
+              },
+            },
+          }
+        : {}),
     };
 
     const res = await fetch(url, {
@@ -85,12 +118,26 @@ export class GoogleCalendarClient {
       throw new Error(`Google Calendar createEvent error ${res.status}: ${text}`);
     }
 
-    const data = (await res.json()) as { id?: string };
+    const data = (await res.json()) as GoogleCalendarEventResponse;
     if (!data.id) {
       throw new Error('Google Calendar createEvent: response missing event id');
     }
 
-    return { eventId: data.id };
+    return { eventId: data.id, meetUrl: resolveMeetUrl(data) };
+  }
+
+  async getEvent(eventId: string): Promise<{ eventId: string; meetUrl: string | null }> {
+    const url = `${GCAL_BASE}/calendars/${encodeURIComponent(this.config.calendarId)}/events/${encodeURIComponent(eventId)}?conferenceDataVersion=1`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${this.config.accessToken}` },
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`Google Calendar getEvent error ${res.status}: ${text}`);
+    }
+    const data = (await res.json()) as GoogleCalendarEventResponse;
+    if (!data.id) throw new Error('Google Calendar getEvent: response missing event id');
+    return { eventId: data.id, meetUrl: resolveMeetUrl(data) };
   }
 
   /**

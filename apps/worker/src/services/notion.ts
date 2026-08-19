@@ -23,6 +23,16 @@ export interface NotionBookingInput {
   googleMeetUrl?: string | null;
 }
 
+export interface NotionFormSubmissionInput {
+  formId: string;
+  formName: string;
+  submissionId: string;
+  customerName: string;
+  lineUserId: string;
+  answers: Record<string, unknown>;
+  submittedAt: string;
+}
+
 const REQUIRED_PROPERTIES: Record<string, Record<string, unknown>> = {
   予約日時: { date: {} },
   メニュー: { rich_text: {} },
@@ -39,6 +49,13 @@ const REQUIRED_PROPERTIES: Record<string, Record<string, unknown>> = {
   },
   'Google Meet': { url: {} },
   予約ID: { rich_text: {} },
+};
+
+const FORM_REQUIRED_PROPERTIES: Record<string, Record<string, unknown>> = {
+  フォーム名: { rich_text: {} },
+  回答内容: { rich_text: {} },
+  送信日時: { date: {} },
+  フォーム回答ID: { rich_text: {} },
 };
 
 function richText(content: string): { rich_text: Array<{ text: { content: string } }> } {
@@ -69,7 +86,7 @@ export class NotionClient {
     return data;
   }
 
-  private async ensureSchema(): Promise<string> {
+  private async ensureSchema(extraProperties: Record<string, Record<string, unknown>> = {}): Promise<string> {
     const source = await this.call<NotionDataSource>(
       `/data_sources/${encodeURIComponent(this.dataSourceId)}`,
     );
@@ -78,7 +95,7 @@ export class NotionClient {
     if (!titleProperty) throw new Error('Notion data source requires a title property');
 
     const missing = Object.fromEntries(
-      Object.entries(REQUIRED_PROPERTIES).filter(([name]) => !properties[name]),
+      Object.entries({ ...REQUIRED_PROPERTIES, ...extraProperties }).filter(([name]) => !properties[name]),
     );
     if (Object.keys(missing).length > 0) {
       await this.call(`/data_sources/${encodeURIComponent(this.dataSourceId)}`, {
@@ -115,5 +132,27 @@ export class NotionClient {
     if (!page.id) throw new Error('Notion create page response missing id');
     return { pageId: page.id, url: page.url ?? null };
   }
-}
 
+  async createFormSubmission(input: NotionFormSubmissionInput): Promise<{ pageId: string; url: string | null }> {
+    const titlePropertyName = await this.ensureSchema(FORM_REQUIRED_PROPERTIES);
+    const answerText = Object.entries(input.answers)
+      .map(([label, value]) => `${label}: ${Array.isArray(value) ? value.join(', ') : String(value ?? '')}`)
+      .join('\n');
+    const page = await this.call<{ id?: string; url?: string }>('/pages', {
+      method: 'POST',
+      body: JSON.stringify({
+        parent: { data_source_id: this.dataSourceId },
+        properties: {
+          [titlePropertyName]: { title: [{ text: { content: `${input.formName} - ${input.customerName}`.slice(0, 2000) } }] },
+          フォーム名: richText(input.formName),
+          回答内容: richText(answerText),
+          送信日時: { date: { start: input.submittedAt } },
+          フォーム回答ID: richText(input.submissionId),
+          LINEユーザーID: richText(input.lineUserId),
+        },
+      }),
+    });
+    if (!page.id) throw new Error('Notion create page response missing id');
+    return { pageId: page.id, url: page.url ?? null };
+  }
+}

@@ -13,6 +13,7 @@ import {
 import { getFriendByLineUserId, getFriendById } from '@line-crm/db';
 import { enrollFriendInScenario } from '@line-crm/db';
 import { attachTagAndFireSideEffects } from '../services/friend-tag-attach.js';
+import { NotionClient } from '../services/notion.js';
 import type {
   Form as DbForm,
   FormSubmission as DbFormSubmission,
@@ -44,6 +45,7 @@ function serializeForm(
     ogTitle: row.og_title,
     ogDescription: row.og_description,
     ogImageUrl: row.og_image_url,
+    notionSyncEnabled: Boolean(row.notion_sync_enabled),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     lastSubmittedAt: extra?.lastSubmittedAt ?? null,
@@ -114,6 +116,7 @@ forms.post('/api/forms', async (c) => {
       ogTitle?: string | null;
       ogDescription?: string | null;
       ogImageUrl?: string | null;
+      notionSyncEnabled?: boolean;
     }>();
 
     if (!body.name) {
@@ -135,6 +138,7 @@ forms.post('/api/forms', async (c) => {
       ogTitle: body.ogTitle ?? null,
       ogDescription: body.ogDescription ?? null,
       ogImageUrl: body.ogImageUrl ?? null,
+      notionSyncEnabled: body.notionSyncEnabled ?? false,
     });
 
     return c.json({ success: true, data: serializeForm(form) }, 201);
@@ -164,6 +168,7 @@ forms.put('/api/forms/:id', async (c) => {
       ogTitle?: string | null;
       ogDescription?: string | null;
       ogImageUrl?: string | null;
+      notionSyncEnabled?: boolean;
     }>();
 
     // Only include fields that were explicitly sent (avoid undefined → null conversion)
@@ -183,6 +188,7 @@ forms.put('/api/forms/:id', async (c) => {
     if (body.ogTitle !== undefined) updates.ogTitle = body.ogTitle;
     if (body.ogDescription !== undefined) updates.ogDescription = body.ogDescription;
     if (body.ogImageUrl !== undefined) updates.ogImageUrl = body.ogImageUrl;
+    if (body.notionSyncEnabled !== undefined) updates.notionSyncEnabled = body.notionSyncEnabled;
 
     const updated = await updateForm(c.env.DB, id, updates as any);
 
@@ -460,6 +466,37 @@ forms.post('/api/forms/:id/submit', async (c) => {
       // Enroll in scenario
       if (form.on_submit_scenario_id) {
         sideEffects.push(enrollFriendInScenario(db, friendId, form.on_submit_scenario_id));
+      }
+
+      // Notion is a record of the consultation request. A Notion outage must
+      // never prevent a LINE user from submitting this form.
+      if (form.notion_sync_enabled) {
+        sideEffects.push(
+          (async () => {
+            if (!c.env.NOTION_API_TOKEN || !c.env.NOTION_DATA_SOURCE_ID) {
+              console.error('Notion sync is enabled but Notion secrets are not configured');
+              return;
+            }
+            const friend = await getFriendById(db, friendId!);
+            if (!friend) return;
+            const notion = new NotionClient(c.env.NOTION_API_TOKEN, c.env.NOTION_DATA_SOURCE_ID);
+            const answersForNotion = Object.fromEntries(
+              Object.entries(submissionData).map(([key, value]) => [
+                fields.find((field) => field.name === key)?.label ?? key,
+                value,
+              ]),
+            );
+            await notion.createFormSubmission({
+              formId,
+              formName: form.name,
+              submissionId: submission.id,
+              customerName: friend.display_name || 'LINE申込者',
+              lineUserId: friend.line_user_id || '',
+              answers: answersForNotion,
+              submittedAt: submission.created_at,
+            });
+          })(),
+        );
       }
 
       // If webhook returned a join_url (e.g. Meet Harness), send a Flex button to the user

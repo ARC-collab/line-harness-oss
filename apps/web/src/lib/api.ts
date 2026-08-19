@@ -159,6 +159,33 @@ export type FriendListParams = {
 }
 
 export type FriendWithTags = Friend & { tags: Tag[] }
+
+export type FormFieldInput = {
+  name: string
+  label: string
+  type: 'text' | 'textarea' | 'email' | 'select' | 'radio'
+  required?: boolean
+  options?: string[]
+}
+
+export type CreateManagedFormInput = {
+  name: string
+  description?: string | null
+  fields: FormFieldInput[]
+  onSubmitTagId?: string | null
+  onSubmitMessageType?: 'text' | 'flex' | null
+  onSubmitMessageContent?: string | null
+  saveToMetadata?: boolean
+  notionSyncEnabled?: boolean
+}
+
+export type ManagedForm = CreateManagedFormInput & {
+  id: string
+  isActive: boolean
+  submitCount: number
+  createdAt: string
+  updatedAt: string
+}
 /** Friend list items, optionally hydrated with chat status (when ?includeChatStatus=true) */
 export type FriendListItem = FriendWithTags & Partial<{
   latestIncomingMessage: { content: string; messageType: string; createdAt: string } | null
@@ -214,6 +241,19 @@ export const api = {
       }),
     delete: (id: string) =>
       fetchApi<ApiResponse<null>>(`/api/tags/${id}`, { method: 'DELETE' }),
+  },
+  forms: {
+    list: () => fetchApi<ApiResponse<ManagedForm[]>>('/api/forms'),
+    create: (data: CreateManagedFormInput) =>
+      fetchApi<ApiResponse<ManagedForm>>('/api/forms', {
+        method: 'POST', body: JSON.stringify(data),
+      }),
+    update: (id: string, data: Partial<CreateManagedFormInput & { isActive: boolean }>) =>
+      fetchApi<ApiResponse<ManagedForm>>(`/api/forms/${id}`, {
+        method: 'PUT', body: JSON.stringify(data),
+      }),
+    delete: (id: string) =>
+      fetchApi<ApiResponse<null>>(`/api/forms/${id}`, { method: 'DELETE' }),
   },
   scenarios: {
     list: (params?: { accountId?: string }) => {

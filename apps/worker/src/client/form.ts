@@ -255,6 +255,12 @@ function injectStyles(): void {
     }
     .submit-btn:active { opacity: 0.85; }
     .submit-btn:disabled { background: #bbb; cursor: not-allowed; }
+    .booking-guidance {
+      display: flex; flex-direction: column; gap: 6px; margin: 4px 0 14px;
+      padding: 12px; border-radius: 8px; background: #e8faf0; color: #166534;
+      font-size: 13px; line-height: 1.6;
+    }
+    .booking-guidance strong { font-size: 14px; }
     .form-error { color: #e53e3e; font-size: 12px; margin-top: 4px; }
     .x-loading-spinner {
       width: 28px; height: 28px; border: 3px solid #333; border-top-color: #1D9BF0;
@@ -368,6 +374,12 @@ function injectStyles(): void {
 
 // ========== Main Render ==========
 
+function isConsultationForm(): boolean {
+  const form = state.formDef;
+  if (!form) return false;
+  return /個別相談|相談|予約/.test(`${form.name} ${form.description ?? ''}`);
+}
+
 function render(): void {
   const { formDef, profile } = state;
   if (!formDef) return;
@@ -388,6 +400,9 @@ function render(): void {
 
   const surveyFieldsHtml = surveyFields.map(renderField).join('');
   const xFieldHtml = xUsernameField ? renderField(xUsernameField) : '';
+  const bookingGuidanceHtml = isConsultationForm()
+    ? `<div class="booking-guidance"><strong>日程選択について</strong><span>フォーム送信後、LINEのメッセージで日程選択用の予約URLをお送りします。送信後に、ご都合のよい日時をお選びいただけます。</span></div>`
+    : '';
 
   if (hasTwoPages) {
     // ─── 2-page layout ───
@@ -506,6 +521,7 @@ function render(): void {
         </div>
         <form id="liff-form" class="form-body" novalidate>
           ${fieldsHtml}
+          ${bookingGuidanceHtml}
           <button type="submit" class="submit-btn" id="submitBtn">送信する</button>
         </form>
       </div>
@@ -591,12 +607,15 @@ function renderWebhookSuccess(message: string): void {
 
 function renderSuccess(): void {
   const app = getApp();
+  const nextStep = isConsultationForm()
+    ? '<p class="success-message">ご回答ありがとうございました。続けてLINEのトークに届くメッセージから、相談日時をお選びください。</p>'
+    : '<p class="success-message">ご回答ありがとうございました。</p>';
   app.innerHTML = `
     <div class="form-page">
       <div class="success-card">
         <div class="success-icon">✓</div>
         <h2>送信完了！</h2>
-        <p class="success-message">ご回答ありがとうございました。</p>
+        ${nextStep}
         <button class="close-btn" id="closeBtn">閉じる</button>
       </div>
     </div>

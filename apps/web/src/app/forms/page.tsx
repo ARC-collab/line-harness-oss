@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import Header from '@/components/layout/header'
+import { useAccount } from '@/contexts/account-context'
 import { api, type FormFieldInput, type ManagedForm } from '@/lib/api'
 import type { Tag } from '@line-crm/shared'
 
@@ -20,6 +21,7 @@ function fieldKey(label: string, index: number) {
 }
 
 export default function FormsPage() {
+  const { selectedAccount } = useAccount()
   const [forms, setForms] = useState<ManagedForm[]>([])
   const [tags, setTags] = useState<Tag[]>([])
   const [showCreate, setShowCreate] = useState(false)
@@ -80,10 +82,19 @@ export default function FormsPage() {
   }
 
   const copyUrl = async (formId: string) => {
-    const url = `${process.env.NEXT_PUBLIC_API_URL}/?page=form&id=${encodeURIComponent(formId)}`
-    await navigator.clipboard.writeText(url)
-    setCopiedId(formId)
-    window.setTimeout(() => setCopiedId(null), 2000)
+    if (!selectedAccount?.liffId) {
+      setError('フォームURLを作成できません。現在選択中のLINEアカウントにLIFF IDを設定してから、もう一度お試しください。')
+      return
+    }
+
+    try {
+      const url = `https://liff.line.me/${selectedAccount.liffId}?page=form&id=${encodeURIComponent(formId)}`
+      await navigator.clipboard.writeText(url)
+      setCopiedId(formId)
+      window.setTimeout(() => setCopiedId(null), 2000)
+    } catch {
+      setError('フォームURLをコピーできませんでした。時間をおいて再度お試しください。')
+    }
   }
 
   const toggle = async (form: ManagedForm) => {
@@ -126,7 +137,7 @@ export default function FormsPage() {
         </form>
       )}
 
-      {loading ? <div className="text-sm text-gray-500">読み込み中...</div> : forms.length === 0 ? <div className="rounded-xl border border-gray-200 bg-white p-12 text-center text-sm text-gray-500">フォームはまだありません。「新規フォーム」から個別相談フォームを作成してください。</div> : <div className="overflow-hidden rounded-xl border border-gray-200 bg-white"><table className="w-full min-w-[700px]"><thead className="bg-gray-50 text-left text-xs text-gray-500"><tr><th className="px-4 py-3">フォーム名</th><th className="px-4 py-3">回答</th><th className="px-4 py-3">Notion</th><th className="px-4 py-3">状態</th><th className="px-4 py-3 text-right">操作</th></tr></thead><tbody className="divide-y divide-gray-100">{forms.map((form) => <tr key={form.id}><td className="px-4 py-3"><p className="font-medium text-gray-900">{form.name}</p><p className="text-xs text-gray-500">{form.description || '説明なし'}</p></td><td className="px-4 py-3 text-sm">{form.submitCount}件</td><td className="px-4 py-3 text-sm text-emerald-700">{form.notionSyncEnabled ? '保存する' : '保存しない'}</td><td className="px-4 py-3"><button onClick={() => void toggle(form)} className={`rounded-full px-2 py-1 text-xs ${form.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'}`}>{form.isActive ? '公開中' : '停止中'}</button></td><td className="px-4 py-3 text-right text-sm"><button onClick={() => void copyUrl(form.id)} className="mr-3 text-[#06A94D]">{copiedId === form.id ? 'コピー済み' : 'URLをコピー'}</button><Link href={`/form-submissions`} className="mr-3 text-blue-600">回答</Link><button onClick={() => void remove(form)} className="text-red-600">削除</button></td></tr>)}</tbody></table></div>}
+      {loading ? <div className="text-sm text-gray-500">読み込み中...</div> : forms.length === 0 ? <div className="rounded-xl border border-gray-200 bg-white p-12 text-center text-sm text-gray-500">フォームはまだありません。「新規フォーム」から個別相談フォームを作成してください。</div> : <div className="overflow-hidden rounded-xl border border-gray-200 bg-white"><table className="w-full min-w-[700px]"><thead className="bg-gray-50 text-left text-xs text-gray-500"><tr><th className="px-4 py-3">フォーム名</th><th className="px-4 py-3">回答</th><th className="px-4 py-3">Notion</th><th className="px-4 py-3">状態</th><th className="px-4 py-3 text-right">操作</th></tr></thead><tbody className="divide-y divide-gray-100">{forms.map((form) => <tr key={form.id}><td className="px-4 py-3"><p className="font-medium text-gray-900">{form.name}</p><p className="text-xs text-gray-500">{form.description || '説明なし'}</p></td><td className="px-4 py-3 text-sm">{form.submitCount}件</td><td className="px-4 py-3 text-sm text-emerald-700">{form.notionSyncEnabled ? '保存する' : '保存しない'}</td><td className="px-4 py-3"><button onClick={() => void toggle(form)} className={`rounded-full px-2 py-1 text-xs ${form.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'}`}>{form.isActive ? '公開中' : '停止中'}</button></td><td className="px-4 py-3 text-right text-sm"><button onClick={() => void copyUrl(form.id)} className="mr-3 text-[#06A94D]">{copiedId === form.id ? 'コピー済み' : 'URLをコピー'}</button><Link href={`/form-submissions`} className="mr-3 text-blue-600">回答</Link><button onClick={() => void remove(form)} className="text-red-600">削除</button></td></tr>)}</tbody></table><p className="border-t border-gray-100 px-4 py-3 text-xs text-gray-500">URLは、現在選択中のLINEアカウントのLIFFで開くためのURLです。</p></div>}
     </div>
   )
 }

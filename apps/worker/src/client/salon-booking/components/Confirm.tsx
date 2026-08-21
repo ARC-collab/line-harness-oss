@@ -78,7 +78,7 @@ export default function Confirm({
           onChange={(e) => setNote(e.target.value)}
           className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500 resize-y bg-white"
           rows={3}
-          placeholder="髪型の希望、アレルギー、その他"
+          placeholder="副業の悩み、利益が出ない、何をすればいいかわからない、その他"
         />
       </label>
       {error && (

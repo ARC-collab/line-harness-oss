@@ -3,6 +3,7 @@ import {
   getCalendarConnections,
   getCalendarConnectionById,
   createCalendarConnection,
+  refreshOAuthCalendarConnection,
   deleteCalendarConnection,
   getCalendarBookings,
   getCalendarBookingById,
@@ -95,9 +96,8 @@ calendar.get('/api/integrations/google-calendar/oauth/callback', async (c) => {
     );
   }
 
-  await createCalendarConnection(c.env.DB, {
+  await refreshOAuthCalendarConnection(c.env.DB, {
     calendarId: 'primary',
-    authType: 'oauth',
     accessToken: tokens.access_token,
     refreshToken: tokens.refresh_token,
   });

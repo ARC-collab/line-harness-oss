@@ -252,7 +252,7 @@ export default function MenusPage() {
         />
       )}
 
-      {calendarConnections.length === 0 && (
+      {calendarConnections.length === 0 ? (
         <div className="mb-4 flex items-center justify-between gap-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
           <p className="text-sm text-amber-800">
             Google Meetを自動発行するには、Googleカレンダーを接続してください。
@@ -263,6 +263,19 @@ export default function MenusPage() {
             className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
           >
             Googleカレンダーを接続
+          </button>
+        </div>
+      ) : (
+        <div className="mb-4 flex items-center justify-between gap-4 rounded-lg border border-green-200 bg-green-50 p-4">
+          <p className="text-sm text-green-800">
+            Googleカレンダーは接続済みです。Google Meetが発行されない場合は再接続してください。
+          </p>
+          <button
+            type="button"
+            onClick={connectGoogleCalendar}
+            className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+          >
+            Googleカレンダーを再接続
           </button>
         </div>
       )}

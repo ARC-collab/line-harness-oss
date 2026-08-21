@@ -52,6 +52,42 @@ export async function createCalendarConnection(
   return (await getCalendarConnectionById(db, id))!;
 }
 
+/**
+ * OAuth 再認証では、既存メニューが参照している接続 ID を維持する。
+ * primary を既に使っている予約メニューの設定をやり直さずに済む。
+ */
+export async function refreshOAuthCalendarConnection(
+  db: D1Database,
+  input: { calendarId: string; accessToken: string; refreshToken?: string },
+): Promise<GoogleCalendarConnectionRow> {
+  const existing = await db
+    .prepare(
+      `SELECT id FROM google_calendar_connections
+        WHERE calendar_id = ? AND auth_type = 'oauth'
+        ORDER BY updated_at DESC LIMIT 1`,
+    )
+    .bind(input.calendarId)
+    .first<{ id: string }>();
+  if (!existing) {
+    return createCalendarConnection(db, {
+      calendarId: input.calendarId,
+      authType: 'oauth',
+      accessToken: input.accessToken,
+      refreshToken: input.refreshToken,
+    });
+  }
+
+  await db
+    .prepare(
+      `UPDATE google_calendar_connections
+          SET access_token = ?, refresh_token = COALESCE(?, refresh_token), is_active = 1, updated_at = ?
+        WHERE calendar_id = ? AND auth_type = 'oauth'`,
+    )
+    .bind(input.accessToken, input.refreshToken ?? null, jstNow(), input.calendarId)
+    .run();
+  return (await getCalendarConnectionById(db, existing.id))!;
+}
+
 export async function deleteCalendarConnection(db: D1Database, id: string): Promise<void> {
   await db.prepare(`DELETE FROM google_calendar_connections WHERE id = ?`).bind(id).run();
 }

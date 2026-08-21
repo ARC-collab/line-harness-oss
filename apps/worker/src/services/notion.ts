@@ -71,7 +71,10 @@ export class NotionClient {
   constructor(
     private readonly token: string,
     private readonly dataSourceId: string,
-    private readonly request: NotionFetch = fetch,
+    // Store a wrapper instead of the native fetch function itself. Cloudflare's
+    // runtime checks fetch's receiver, so calling an unbound reference throws
+    // "Illegal invocation" before the request reaches Notion.
+    private readonly request: NotionFetch = (input, init) => fetch(input, init),
   ) {}
 
   private resolvedDataSourceId: string | null = null;

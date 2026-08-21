@@ -8,6 +8,7 @@ import {
   deleteForm,
   getFormSubmissions,
   createFormSubmission,
+  setFormSubmissionNotionPageId,
   jstNow,
 } from '@line-crm/db';
 import { getFriendByLineUserId, getFriendById } from '@line-crm/db';
@@ -486,7 +487,7 @@ forms.post('/api/forms/:id/submit', async (c) => {
                 value,
               ]),
             );
-            await notion.createFormSubmission({
+            const page = await notion.createFormSubmission({
               formId,
               formName: form.name,
               submissionId: submission.id,
@@ -495,6 +496,7 @@ forms.post('/api/forms/:id/submit', async (c) => {
               answers: answersForNotion,
               submittedAt: submission.created_at,
             });
+            await setFormSubmissionNotionPageId(db, submission.id, page.pageId);
           })(),
         );
       }

@@ -1,4 +1,8 @@
-import { getCalendarConnectionById } from '@line-crm/db';
+import {
+  getCalendarConnectionById,
+  getLatestNotionSyncedFormSubmissionByFriend,
+  setFormSubmissionNotionPageId,
+} from '@line-crm/db';
 import type { Env } from '../index.js';
 import { GoogleCalendarClient } from './google-calendar.js';
 import { NotionClient } from './notion.js';
@@ -16,6 +20,7 @@ interface ConfirmedBookingRow {
   staff_name: string;
   friend_name: string | null;
   line_user_id: string;
+  friend_id: string;
   calendar_connection_id: string | null;
   notion_sync_enabled: number;
   google_meet_enabled: number;
@@ -73,7 +78,7 @@ async function loadConfirmedBooking(
               m.name AS menu_name, m.calendar_connection_id,
               m.notion_sync_enabled, m.google_meet_enabled,
               s.display_name AS staff_name,
-              f.display_name AS friend_name, f.line_user_id
+              b.friend_id, f.display_name AS friend_name, f.line_user_id
          FROM bookings b
          INNER JOIN menus m ON m.id = b.menu_id
          INNER JOIN staff s ON s.id = b.staff_id
@@ -155,7 +160,7 @@ export async function processBookingConfirmationIntegrations(
   ) {
     try {
       const notion = new NotionClient(env.NOTION_API_TOKEN, env.NOTION_DATA_SOURCE_ID);
-      const page = await notion.createBooking({
+      const input = {
         bookingId: booking.id,
         customerName: booking.friend_name ?? 'LINE申込者',
         lineUserId: booking.line_user_id,
@@ -165,7 +170,20 @@ export async function processBookingConfirmationIntegrations(
         endsAt: booking.ends_at,
         customerNote: booking.customer_note,
         googleMeetUrl: meetUrl,
-      });
+      };
+      const formSubmission = await getLatestNotionSyncedFormSubmissionByFriend(
+        env.DB,
+        booking.friend_id,
+      );
+      const formPageId = formSubmission
+        ? (formSubmission.notion_page_id ?? await notion.findFormSubmissionPage(formSubmission.id))
+        : null;
+      if (formPageId && formSubmission && !formSubmission.notion_page_id) {
+        await setFormSubmissionNotionPageId(env.DB, formSubmission.id, formPageId);
+      }
+      const page = formPageId
+        ? (await notion.updateFormSubmissionWithBooking(formPageId, input), { pageId: formPageId })
+        : await notion.createBooking(input);
       await env.DB
         .prepare(
           `UPDATE bookings

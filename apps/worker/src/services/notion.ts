@@ -170,6 +170,45 @@ export class NotionClient {
     return { pageId: page.id, url: page.url ?? null };
   }
 
+  /** フォーム回答として作った Notion ページに、予約確定情報を追記する。 */
+  async updateFormSubmissionWithBooking(pageId: string, input: NotionBookingInput): Promise<void> {
+    await this.ensureSchema();
+    const properties: Record<string, unknown> = {
+      予約日時: { date: { start: input.startsAt, end: input.endsAt } },
+      メニュー: richText(input.menuName),
+      担当者: richText(input.staffName),
+      LINEユーザーID: richText(input.lineUserId),
+      相談内容: richText(input.customerNote ?? ''),
+      ステータス: { select: { name: '予約確定' } },
+      予約ID: richText(input.bookingId),
+    };
+    if (input.googleMeetUrl) properties['Google Meet'] = { url: input.googleMeetUrl };
+
+    await this.call(`/pages/${encodeURIComponent(pageId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ properties }),
+    });
+  }
+
+  /** 旧バージョンで保存したフォーム行も、回答 ID から検索して予約情報を追記できる。 */
+  async findFormSubmissionPage(submissionId: string): Promise<string | null> {
+    await this.ensureSchema(FORM_REQUIRED_PROPERTIES);
+    const result = await this.call<{ results?: Array<{ id?: string }> }>(
+      `/data_sources/${encodeURIComponent(this.resolvedDataSourceId!)}/query`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          filter: {
+            property: 'フォーム回答ID',
+            rich_text: { equals: submissionId },
+          },
+          page_size: 1,
+        }),
+      },
+    );
+    return result.results?.[0]?.id ?? null;
+  }
+
   async createFormSubmission(input: NotionFormSubmissionInput): Promise<{ pageId: string; url: string | null }> {
     const titlePropertyName = await this.ensureSchema(FORM_REQUIRED_PROPERTIES);
     const answerText = Object.entries(input.answers)

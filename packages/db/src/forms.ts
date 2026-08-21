@@ -31,6 +31,8 @@ export interface FormSubmission {
   form_id: string;
   friend_id: string | null;
   data: string; // JSON string
+  // Notionのフォーム回答ページ。予約確定時に同じページへ日時を書き戻すために使う。
+  notion_page_id: string | null;
   created_at: string;
 }
 
@@ -310,4 +312,37 @@ export async function createFormSubmission(
     .prepare(`SELECT * FROM form_submissions WHERE id = ?`)
     .bind(id)
     .first<FormSubmission>())!;
+}
+
+export async function setFormSubmissionNotionPageId(
+  db: D1Database,
+  submissionId: string,
+  notionPageId: string,
+): Promise<void> {
+  await db
+    .prepare(`UPDATE form_submissions SET notion_page_id = ? WHERE id = ?`)
+    .bind(notionPageId, submissionId)
+    .run();
+}
+
+/**
+ * 相談フォームを送信した後に予約された場合、同じ Notion 行へ確定日時を反映する。
+ * Notion 連携済みの最新回答だけを対象にするため、通常の予約だけで無関係な行は更新しない。
+ */
+export async function getLatestNotionSyncedFormSubmissionByFriend(
+  db: D1Database,
+  friendId: string,
+): Promise<FormSubmission | null> {
+  return db
+    .prepare(
+      `SELECT fs.*
+         FROM form_submissions fs
+         INNER JOIN forms f ON f.id = fs.form_id
+        WHERE fs.friend_id = ?
+          AND f.notion_sync_enabled = 1
+        ORDER BY fs.created_at DESC
+        LIMIT 1`,
+    )
+    .bind(friendId)
+    .first<FormSubmission>();
 }

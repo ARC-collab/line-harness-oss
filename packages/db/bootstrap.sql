@@ -387,6 +387,7 @@ CREATE TABLE form_submissions (
   form_id TEXT NOT NULL REFERENCES forms (id) ON DELETE CASCADE,
   friend_id TEXT REFERENCES friends (id) ON DELETE SET NULL,
   data TEXT NOT NULL DEFAULT '{}',
+  notion_page_id TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

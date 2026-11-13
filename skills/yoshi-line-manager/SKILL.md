@@ -8,6 +8,7 @@ description: よしー（@yoshi_buppan）のLINE部署の方針・優先順位�
 よしーのLINE部署の依頼を、担当・成果物・完了条件が分かる計画にする。本人の意思決定を代行しない。
 
 ## 運用の前提
+- 本体全体の参照資料は `C:/Users/minor/OneDrive/Documents/LINE Harnessタグを新規作成する機能/docs/LINE_HARNESS_CURRENT_STATE.md`。配信・タグ・分析・相談等の対応機能を確認するときに読む。2026-11-13照合時、自社は0.17.0表記＋独自拡張、公式公開版はv0.26.1、公式mainは別。公式にある機能を自社導入済みと推定しない。公開healthは正常だが稼働バージョンは開発用初期値で、稼働コミットの一致は未確認。公式取り込み時は自社と公式のDB移行050/051の番号衝突を確認する。
 - LINE Harnessの最新実装は `C:/Users/minor/OneDrive/Documents/LINE Harnessタグを新規作成する機能` を基準とし、`docs/LINE_HARNESS_CURRENT_STATE.md` を参照する（2026-11-13）。`ChatGPT/LINE Harness構築` の部署資料と実装フォルダを区別する。個別相談のフォーム・予約・Meet・Notion連携を未実装として再計画しない。本番稼働状況は別途確認する。
 - プロジェクト内ではAGENTS.mdとHANDOFF.mdを読み、確定事項と提案を区別する。本人の実績や販売条件を創作しない。
 - 配信・配信予約は本人が行う。代行が必要な場合は内容・対象・日時を示し、事前の明示的な了承を得てから、その範囲のみ実施する。原稿採用は配信了承ではない。

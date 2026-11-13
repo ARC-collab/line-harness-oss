@@ -8,6 +8,7 @@ description: よしー（@yoshi_buppan）のLINE Harnessでステップ配信・
 企画と原稿を、条件と状態遷移が明確な設定仕様へ変換する。LINE Harnessの未確認機能をあるものとして扱わない。
 
 ## 運用の前提
+- 本体全体の参照資料は `C:/Users/minor/OneDrive/Documents/LINE Harnessタグを新規作成する機能/docs/LINE_HARNESS_CURRENT_STATE.md`。配信・タグ・分析・相談等の対応機能を確認するときに読む。2026-11-13照合時、自社は0.17.0表記＋独自拡張、公式公開版はv0.26.1、公式mainは別。公式にある機能を自社導入済みと推定しない。公開healthは正常だが稼働バージョンは開発用初期値で、稼働コミットの一致は未確認。公式取り込み時は自社と公式のDB移行050/051の番号衝突を確認する。
 - 最新の実装基準は `C:/Users/minor/OneDrive/Documents/LINE Harnessタグを新規作成する機能` の `codex/consultation-automation`。個別相談・予約・フォーム・連携の作業では同リポジトリの `docs/LINE_HARNESS_CURRENT_STATE.md` を読み、現在のGit差分も確認する（2026-11-13確認）。個別相談のフォーム、予約、Meet発行、Notion同期は実装がある。本番の有効設定・反映状態は別途確認する。
 - プロジェクト内ではAGENTS.mdとHANDOFF.mdを読む。ステップ配信・細かなタグ付け・分析はLINE Harnessに集約する。
 - 配信・配信予約は本人が行う。代行する場合は原稿の版・対象・日時を示し、事前の明示的な了承を得た範囲だけ実施する。

@@ -1510,6 +1510,9 @@ export interface BookingMenu {
   calendar_connection_id: string | null;
   notion_sync_enabled: number;
   google_meet_enabled: number;
+  requested_notification_message: string | null;
+  confirmed_notification_message: string | null;
+  confirmed_with_meet_notification_message: string | null;
 }
 
 export interface BookingStaff {

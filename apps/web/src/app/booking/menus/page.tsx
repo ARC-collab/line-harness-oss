@@ -20,6 +20,9 @@ const EMPTY: Partial<BookingMenu> = {
   calendar_connection_id: null,
   notion_sync_enabled: 0,
   google_meet_enabled: 0,
+  requested_notification_message: null,
+  confirmed_notification_message: null,
+  confirmed_with_meet_notification_message: null,
 }
 
 export default function MenusPage() {
@@ -433,6 +436,37 @@ function Modal({
                 Googleカレンダー接続がまだありません。接続後に選択できるようになります。
               </p>
             )}
+          </div>
+          <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-3">
+            <p className="text-sm font-semibold text-gray-800">LINE通知の文面</p>
+            <p className="text-xs text-gray-500">空欄の場合は既定文を使います。使える変数：{'{menu_name}'}、{'{staff_name}'}、{'{datetime}'}、{'{google_meet_url}'}</p>
+            <Field label="予約リクエスト受付通知">
+              <textarea
+                value={form.requested_notification_message ?? ''}
+                onChange={(e) => set('requested_notification_message', e.target.value || null)}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500 resize-y"
+                rows={5}
+                placeholder={'この度は、シークレット個別セッションにお申込みいただき、ありがとうございます。\n日時: {datetime}\nスケジュール確認をしております。\n\n返信をお待ちください🙇‍♂️'}
+              />
+            </Field>
+            <Field label="予約確定通知（Google Meetなし）">
+              <textarea
+                value={form.confirmed_notification_message ?? ''}
+                onChange={(e) => set('confirmed_notification_message', e.target.value || null)}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500 resize-y"
+                rows={5}
+                placeholder={'予約が確定しました。\nメニュー: {menu_name}\n担当: {staff_name}\n日時: {datetime}\n\n変更・キャンセルはお店に直接ご連絡ください。'}
+              />
+            </Field>
+            <Field label="予約確定通知（Google Meetあり）">
+              <textarea
+                value={form.confirmed_with_meet_notification_message ?? ''}
+                onChange={(e) => set('confirmed_with_meet_notification_message', e.target.value || null)}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500 resize-y"
+                rows={6}
+                placeholder={'予約が確定しました。\nメニュー: {menu_name}\n担当: {staff_name}\n日時: {datetime}\nGoogle Meet: {google_meet_url}\n\n変更・キャンセルはお店に直接ご連絡ください。'}
+              />
+            </Field>
           </div>
           <label className="flex items-center gap-2 text-sm">
             <input

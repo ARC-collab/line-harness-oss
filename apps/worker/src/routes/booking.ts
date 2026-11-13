@@ -117,18 +117,30 @@ async function verifyCallerLineUserId(c: Context<Env>): Promise<string | null> {
   console.log('[verifyCallerLineUserId] candidates:', candidates.length, candidates.join(','));
 
   for (const channelId of candidates) {
-    const res = await fetch('https://api.line.me/oauth2/v2.1/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ id_token: idToken, client_id: channelId }),
-    });
-    if (res.ok) {
-      const verified = await res.json<{ sub?: string }>();
-      if (verified.sub) return verified.sub;
-    } else {
-      const errBody = await res.text().catch(() => '');
+    console.log(`[verifyCallerLineUserId] trying channel=${channelId}`);
+    try {
+      const res = await fetch('https://api.line.me/oauth2/v2.1/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ id_token: idToken, client_id: channelId }),
+      });
+      console.log(`[verifyCallerLineUserId] response channel=${channelId} status=${res.status}`);
+      if (res.ok) {
+        const verified = await res.json<{ sub?: string }>();
+        if (verified.sub) {
+          console.log(`[verifyCallerLineUserId] verified channel=${channelId}`);
+          return verified.sub;
+        }
+        console.log(`[verifyCallerLineUserId] response missing sub channel=${channelId}`);
+      } else {
+        const errBody = await res.text().catch(() => '');
+        console.log(
+          `[verifyCallerLineUserId] verify fail channel=${channelId} status=${res.status} body=${errBody.slice(0, 200)}`,
+        );
+      }
+    } catch (error) {
       console.log(
-        `[verifyCallerLineUserId] verify fail channel=${channelId} status=${res.status} body=${errBody.slice(0, 200)}`,
+        `[verifyCallerLineUserId] exception channel=${channelId} type=${error instanceof Error ? error.name : 'unknown'}`,
       );
     }
   }
@@ -178,8 +190,11 @@ async function notifyForBooking(
 ): Promise<void> {
   const row = await db
     .prepare(
-      `SELECT b.starts_at, b.google_meet_url,
+      `SELECT b.starts_at, b.ends_at, b.google_meet_url,
               m.name AS menu_name,
+              m.requested_notification_message,
+              m.confirmed_notification_message,
+              m.confirmed_with_meet_notification_message,
               s.display_name AS staff_name,
               la.channel_access_token,
               f.line_user_id
@@ -193,11 +208,15 @@ async function notifyForBooking(
     .bind(bookingId)
     .first<{
       starts_at: string;
+      ends_at: string;
       menu_name: string;
       staff_name: string;
       channel_access_token: string;
       line_user_id: string;
       google_meet_url: string | null;
+      requested_notification_message: string | null;
+      confirmed_notification_message: string | null;
+      confirmed_with_meet_notification_message: string | null;
     }>();
   if (!row) return;
   await sendBookingNotification({
@@ -208,8 +227,12 @@ async function notifyForBooking(
       menuName: row.menu_name,
       staffName: row.staff_name,
       startsAtJst: startsAtJst(row.starts_at),
+      endsAtJst: startsAtJst(row.ends_at),
       hoursBefore: 0,
       googleMeetUrl: row.google_meet_url,
+      requestedNotificationMessage: row.requested_notification_message,
+      confirmedNotificationMessage: row.confirmed_notification_message,
+      confirmedWithMeetNotificationMessage: row.confirmed_with_meet_notification_message,
     },
   });
 }
@@ -291,7 +314,10 @@ booking.post('/api/liff/booking/requests', async (c) => {
 
   // 認証済み caller の LINE userId を Authorization: Bearer <id_token> から取得。
   const callerLineUserId = await verifyCallerLineUserId(c);
-  if (!callerLineUserId) return c.json({ error: 'unauthorized' }, 401);
+  if (!callerLineUserId) {
+    console.log('[booking request] rejected: unauthorized');
+    return c.json({ error: 'unauthorized' }, 401);
+  }
 
   const body = await c.req.json<{
     menu_id: string;
@@ -303,7 +329,10 @@ booking.post('/api/liff/booking/requests', async (c) => {
     return c.json({ error: 'missing_params' }, 400);
   }
   const friendId = await resolveFriendId(c, callerLineUserId, accountId);
-  if (!friendId) return c.json({ error: 'friend_not_found' }, 404);
+  if (!friendId) {
+    console.log('[booking request] rejected: friend_not_found');
+    return c.json({ error: 'friend_not_found' }, 404);
+  }
 
   // Idempotency lookup は account+friend スコープ。同じ key を別 caller が送っても
   // それぞれの caller のキャッシュを返す（=cross-tenant leak 防止）。
@@ -323,6 +352,7 @@ booking.post('/api/liff/booking/requests', async (c) => {
     .bind(friendId)
     .first<{ is_following: number }>();
   if (!friend || friend.is_following === 0) {
+    console.log('[booking request] rejected: cannot_book');
     return c.json({ error: 'cannot_book' }, 403);
   }
 
@@ -342,6 +372,7 @@ booking.post('/api/liff/booking/requests', async (c) => {
     .bind(body.menu_id, body.staff_id, accountId)
     .first<{ duration_minutes: number; buffer_after_minutes: number; auto_tag_id: string | null; dur: number; price: number; is_offered: number | null }>();
   if (!menuRow || menuRow.is_offered !== 1) {
+    console.log('[booking request] rejected: menu_not_offered');
     return c.json({ error: 'menu_not_offered' }, 422);
   }
 
@@ -363,7 +394,10 @@ booking.post('/api/liff/booking/requests', async (c) => {
     .prepare(`SELECT start_time, end_time FROM staff_shifts WHERE staff_id = ? AND work_date = ?`)
     .bind(body.staff_id, startJstDate)
     .first<{ start_time: string; end_time: string }>();
-  if (!shift) return c.json({ error: 'out_of_shift' }, 422);
+  if (!shift) {
+    console.log('[booking request] rejected: out_of_shift');
+    return c.json({ error: 'out_of_shift' }, 422);
+  }
   const existingBookings = await c.env.DB
     .prepare(
       `SELECT starts_at, block_ends_at FROM bookings
@@ -386,10 +420,16 @@ booking.post('/api/liff/booking/requests', async (c) => {
     granularityMinutes: 30,
   });
   const slotMatched = slotsToday.some((s) => s.start === startJstHHMM);
-  if (!slotMatched) return c.json({ error: 'slot_not_available' }, 422);
+  if (!slotMatched) {
+    console.log('[booking request] rejected: slot_not_available');
+    return c.json({ error: 'slot_not_available' }, 422);
+  }
   // リードタイム: 現在時刻 + DEFAULT min_lead_time_minutes より前の枠は受け付けない
   const minLeadAt = new Date(Date.now() + DEFAULT_ACCOUNT_SETTINGS.min_lead_time_minutes * 60_000);
-  if (startsAt < minLeadAt) return c.json({ error: 'lead_time_violation' }, 422);
+  if (startsAt < minLeadAt) {
+    console.log('[booking request] rejected: lead_time_violation');
+    return c.json({ error: 'lead_time_violation' }, 422);
+  }
 
   const bookingId = crypto.randomUUID();
   const nowIso = new Date().toISOString();
@@ -431,6 +471,7 @@ booking.post('/api/liff/booking/requests', async (c) => {
     )
     .run();
   if ((insertResult.meta?.changes ?? 0) === 0) {
+    console.log('[booking request] rejected: slot_conflict');
     const err = { error: 'slot_conflict' };
     await saveIdempotencyResponse(c.env.DB, {
       key: idemKey,
@@ -540,7 +581,9 @@ booking.get('/api/booking/admin/menus', async (c) => {
       `SELECT id, name, category_label, description,
               duration_minutes, buffer_after_minutes,
               base_price, sort_order, is_active, auto_tag_id,
-              calendar_connection_id, notion_sync_enabled, google_meet_enabled
+              calendar_connection_id, notion_sync_enabled, google_meet_enabled,
+              requested_notification_message, confirmed_notification_message,
+              confirmed_with_meet_notification_message
          FROM menus
         WHERE line_account_id = ? AND deleted_at IS NULL
         ORDER BY sort_order ASC, id ASC`,
@@ -565,6 +608,9 @@ booking.post('/api/booking/admin/menus', async (c) => {
     calendar_connection_id?: string | null;
     notion_sync_enabled?: boolean | number;
     google_meet_enabled?: boolean | number;
+    requested_notification_message?: string | null;
+    confirmed_notification_message?: string | null;
+    confirmed_with_meet_notification_message?: string | null;
   }>();
   const autoTagId = (b.auto_tag_id ?? '').trim() === '' ? null : (b.auto_tag_id as string);
   const calendarConnectionId = (b.calendar_connection_id ?? '').trim() || null;
@@ -591,8 +637,10 @@ booking.post('/api/booking/admin/menus', async (c) => {
       `INSERT INTO menus
         (id, line_account_id, name, category_label, description,
          duration_minutes, buffer_after_minutes, base_price, sort_order, auto_tag_id,
-         calendar_connection_id, notion_sync_enabled, google_meet_enabled)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         calendar_connection_id, notion_sync_enabled, google_meet_enabled,
+         requested_notification_message, confirmed_notification_message,
+         confirmed_with_meet_notification_message)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .bind(
       id,
@@ -608,6 +656,9 @@ booking.post('/api/booking/admin/menus', async (c) => {
       calendarConnectionId,
       Boolean(b.notion_sync_enabled) ? 1 : 0,
       Boolean(b.google_meet_enabled) ? 1 : 0,
+      b.requested_notification_message?.trim() || null,
+      b.confirmed_notification_message?.trim() || null,
+      b.confirmed_with_meet_notification_message?.trim() || null,
     )
     .run();
   return c.json({ id }, 201);
@@ -630,6 +681,9 @@ booking.put('/api/booking/admin/menus/:id', async (c) => {
     calendar_connection_id?: string | null;
     notion_sync_enabled?: boolean | number;
     google_meet_enabled?: boolean | number;
+    requested_notification_message?: string | null;
+    confirmed_notification_message?: string | null;
+    confirmed_with_meet_notification_message?: string | null;
   }>();
   // PUT は古いクライアントが auto_tag_id フィールドを送らない場合がある。`undefined` を
   // null として書き込むと既存設定を消してしまうため、key 存在チェックで「明示的に送られた
@@ -665,6 +719,19 @@ booking.put('/api/booking/admin/menus/:id', async (c) => {
   const notionEnabled = Object.prototype.hasOwnProperty.call(b, 'notion_sync_enabled')
     ? (Boolean(b.notion_sync_enabled) ? 1 : 0)
     : null;
+  // 通知テンプレートも旧クライアントが送信しない場合は、すでに保存した文面を維持する。
+  const hasRequestedNotificationMessage = Object.prototype.hasOwnProperty.call(b, 'requested_notification_message');
+  const requestedNotificationMessage = hasRequestedNotificationMessage
+    ? (b.requested_notification_message?.trim() || null)
+    : null;
+  const hasConfirmedNotificationMessage = Object.prototype.hasOwnProperty.call(b, 'confirmed_notification_message');
+  const confirmedNotificationMessage = hasConfirmedNotificationMessage
+    ? (b.confirmed_notification_message?.trim() || null)
+    : null;
+  const hasConfirmedWithMeetNotificationMessage = Object.prototype.hasOwnProperty.call(b, 'confirmed_with_meet_notification_message');
+  const confirmedWithMeetNotificationMessage = hasConfirmedWithMeetNotificationMessage
+    ? (b.confirmed_with_meet_notification_message?.trim() || null)
+    : null;
   await c.env.DB
     .prepare(
       `UPDATE menus
@@ -675,6 +742,9 @@ booking.put('/api/booking/admin/menus/:id', async (c) => {
               calendar_connection_id = CASE WHEN ? = 1 THEN ? ELSE calendar_connection_id END,
               notion_sync_enabled = COALESCE(?, notion_sync_enabled),
               google_meet_enabled = COALESCE(?, google_meet_enabled),
+              requested_notification_message = CASE WHEN ? = 1 THEN ? ELSE requested_notification_message END,
+              confirmed_notification_message = CASE WHEN ? = 1 THEN ? ELSE confirmed_notification_message END,
+              confirmed_with_meet_notification_message = CASE WHEN ? = 1 THEN ? ELSE confirmed_with_meet_notification_message END,
               updated_at = strftime('%Y-%m-%dT%H:%M:%f', 'now', '+9 hours')
         WHERE id = ? AND line_account_id = ?`,
     )
@@ -693,6 +763,12 @@ booking.put('/api/booking/admin/menus/:id', async (c) => {
       calendarConnectionId,
       notionEnabled,
       meetEnabled,
+      hasRequestedNotificationMessage ? 1 : 0,
+      requestedNotificationMessage,
+      hasConfirmedNotificationMessage ? 1 : 0,
+      confirmedNotificationMessage,
+      hasConfirmedWithMeetNotificationMessage ? 1 : 0,
+      confirmedWithMeetNotificationMessage,
       id,
       accountId,
     )

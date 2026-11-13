@@ -5,17 +5,17 @@ const ctx = {
   menuName: 'カット',
   staffName: '山田',
   startsAtJst: '2026-05-10 14:00',
+  endsAtJst: '2026-05-10 15:00',
   hoursBefore: 2,
 };
 
 describe('renderNotificationText', () => {
   test('受付', () => {
     const text = renderNotificationText('requested', ctx);
-    expect(text).toContain('予約リクエストを受け付けました');
-    expect(text).toContain('カット');
-    expect(text).toContain('山田');
-    expect(text).toContain('2026-05-10 14:00');
-    expect(text).toContain('お店からの返信をお待ちください');
+    expect(text).toContain('シークレット個別セッションにお申込みいただき、ありがとうございます');
+    expect(text).toContain('日時: 2026-05-10 14:00〜15:00');
+    expect(text).toContain('スケジュール確認をしております');
+    expect(text).toContain('返信をお待ちください🙇‍♂️');
   });
   test('承認', () => {
     const text = renderNotificationText('approved', ctx);
@@ -28,6 +28,14 @@ describe('renderNotificationText', () => {
       googleMeetUrl: 'https://meet.google.com/abc-defg-hij',
     });
     expect(text).toContain('Google Meet: https://meet.google.com/abc-defg-hij');
+  });
+  test('保存した通知テンプレートの変数を置換する', () => {
+    const text = renderNotificationText('approved', {
+      ...ctx,
+      googleMeetUrl: 'https://meet.google.com/abc-defg-hij',
+      confirmedWithMeetNotificationMessage: '【{menu_name}】 {staff_name} / {datetime} / {google_meet_url}',
+    });
+    expect(text).toBe('【カット】 山田 / 2026-05-10 14:00〜15:00 / https://meet.google.com/abc-defg-hij');
   });
   test('拒否', () => {
     expect(renderNotificationText('rejected', ctx)).toContain('お取りできませんでした');

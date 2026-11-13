@@ -12,8 +12,27 @@ export interface NotificationContext {
   menuName: string;
   staffName: string;
   startsAtJst: string; // 例: "2026-05-10 14:00"
+  endsAtJst?: string;
   hoursBefore: number;
   googleMeetUrl?: string | null;
+  requestedNotificationMessage?: string | null;
+  confirmedNotificationMessage?: string | null;
+  confirmedWithMeetNotificationMessage?: string | null;
+}
+
+const DEFAULT_REQUESTED_NOTIFICATION = `この度は、シークレット個別セッションにお申込みいただき、ありがとうございます。\n日時: {datetime}\nスケジュール確認をしております。\n\n返信をお待ちください🙇‍♂️`;
+const DEFAULT_CONFIRMED_NOTIFICATION = `予約が確定しました。\nメニュー: {menu_name}\n担当: {staff_name}\n日時: {datetime}\n\n変更・キャンセルはお店に直接ご連絡ください。`;
+const DEFAULT_CONFIRMED_WITH_MEET_NOTIFICATION = `予約が確定しました。\nメニュー: {menu_name}\n担当: {staff_name}\n日時: {datetime}\nGoogle Meet: {google_meet_url}\n\n変更・キャンセルはお店に直接ご連絡ください。`;
+
+function renderTemplate(template: string, ctx: NotificationContext): string {
+  const datetime = `${ctx.startsAtJst}${ctx.endsAtJst ? `〜${ctx.endsAtJst.slice(11)}` : ''}`;
+  return template
+    .replaceAll('{menu_name}', ctx.menuName)
+    .replaceAll('{staff_name}', ctx.staffName)
+    .replaceAll('{starts_at}', ctx.startsAtJst)
+    .replaceAll('{ends_at}', ctx.endsAtJst ?? '')
+    .replaceAll('{datetime}', datetime)
+    .replaceAll('{google_meet_url}', ctx.googleMeetUrl ?? '');
 }
 
 export function renderNotificationText(
@@ -24,9 +43,14 @@ export function renderNotificationText(
   const detail = `\nメニュー: ${ctx.menuName}\n担当: ${ctx.staffName}\n日時: ${ctx.startsAtJst}${meet}`;
   switch (kind) {
     case 'requested':
-      return `予約リクエストを受け付けました。${detail}\n\nお店からの返信をお待ちください。`;
+      return renderTemplate(ctx.requestedNotificationMessage || DEFAULT_REQUESTED_NOTIFICATION, ctx);
     case 'approved':
-      return `予約が確定しました。${detail}\n\n変更・キャンセルはお店に直接ご連絡ください。`;
+      return renderTemplate(
+        ctx.googleMeetUrl
+          ? (ctx.confirmedWithMeetNotificationMessage || DEFAULT_CONFIRMED_WITH_MEET_NOTIFICATION)
+          : (ctx.confirmedNotificationMessage || DEFAULT_CONFIRMED_NOTIFICATION),
+        ctx,
+      );
     case 'rejected':
       return `申し訳ありません、ご希望の枠でお取りできませんでした。\n別の日時で再度お試しください。`;
     case 'expired':

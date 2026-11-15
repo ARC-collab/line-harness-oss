@@ -1,3 +1,4 @@
+import { ADMIN_API_URL } from './admin-api-url'
 import type {
   Manifest,
   CurrentVersion,
@@ -20,7 +21,7 @@ export const compareSemver = engineCompareSemver
 // fetches must go through `NEXT_PUBLIC_API_URL` like the rest of `lib/api.ts`.
 // Failing fast at module load mirrors api.ts so dev builds with missing env
 // surface immediately instead of producing 404s at runtime.
-const API_URL = process.env.NEXT_PUBLIC_API_URL
+const API_URL = ADMIN_API_URL
 if (!API_URL) {
   throw new Error(
     'NEXT_PUBLIC_API_URL is not set. update-client cannot reach the Worker.',

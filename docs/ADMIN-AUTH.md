@@ -1,5 +1,44 @@
 # Admin Authentication (cookie session + CSRF)
 
+## ARC dashboard: same-origin proxy (2026-11-15)
+
+The production static dashboard now uses `/_api` for dashboard API traffic.
+Cloudflare Pages advanced mode loads `apps/web/public/_worker.js` (copied by
+Next export to `out/_worker.js`), with `_routes.json` routing only `/_api/*`.
+The browser stores the existing HttpOnly session and CSRF cookies on the Pages
+host; third-party cookie access is no longer required. API authentication and
+CSRF validation remain in the existing Worker. Logout expires the same cookies.
+
+`NEXT_PUBLIC_API_URL` must still be the public Worker URL: it is used for LIFF,
+form, referral, and booking links shared with customers. Do not set it to
+`/_api`. `src/lib/admin-api-url.ts` selects the proxy in production and the
+public API URL in local development. Dashboard fetches (including uploads and
+update metadata) use this helper.
+
+The proxy's default upstream is this fork's existing
+`https://line-harness.arc-line-harness.workers.dev`. Other installations can set
+the Pages server-side `ADMIN_API_UPSTREAM` binding to their HTTPS Worker origin.
+The binding must never be controlled by request/query input. For a future
+service-binding setup, replace the fixed upstream fetch with the binding.
+
+The proxy limits paths to `/api/*` and `/admin/*`, rejects foreign Origin
+headers, forwards only the two auth cookies, preserves Set-Cookie separately,
+does not follow upstream redirects, and disables caching for API responses.
+The existing Worker Origin allowlist must include the dashboard Pages project.
+No database migrations or Worker deployment are required for this change.
+
+Verification: 12 web tests passed, including proxy cookie/CSRF/body preservation,
+cross-origin/open-proxy rejection, assets and logout expiry. The production
+export built successfully. On a preview deployment, synthetic-auth browser
+tests passed at 390x844 with third-party-cookie phaseout enabled: login,
+session after reload, chat screen and booking status-tab navigation; zero
+page errors. Real proxy health returned 200, unauthenticated session and empty
+login returned 401, disallowed proxy path returned 404. Synthetic tests do not
+prove real account login on an iPhone; that remains a user-device confirmation.
+
+Before this change, production deployment was
+`ed3aa2b8-50f7-4eff-82c1-4442f244edec`. It remains available as a rollback target.
+
 The admin dashboard authenticates against the Worker API with an **HttpOnly
 session cookie** instead of an API key stored in `localStorage`. This removes
 the XSS-exposed credential (OSS security issue #102) while keeping SDK/MCP

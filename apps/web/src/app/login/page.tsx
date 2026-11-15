@@ -1,6 +1,7 @@
 'use client'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { ADMIN_API_URL } from '@/lib/admin-api-url'
 
 export default function LoginPage() {
   const [apiKey, setApiKey] = useState('')
@@ -14,7 +15,7 @@ export default function LoginPage() {
     setError('')
 
     try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL
+      const apiUrl = ADMIN_API_URL
       if (!apiUrl) {
         setError('NEXT_PUBLIC_API_URL is not set in build env')
         setLoading(false)
@@ -43,6 +44,11 @@ export default function LoginPage() {
           }
         } catch {
           // Profile / CSRF caching is best-effort.
+        }
+        const session = await fetch(`${apiUrl}/api/auth/session`, { credentials: 'include', cache: 'no-store' })
+        if (!session.ok) {
+          setError('ログイン状態を保存できませんでした。ページを再読み込みしてお試しください。')
+          return
         }
         router.push('/')
       } else if (res.status === 401) {
